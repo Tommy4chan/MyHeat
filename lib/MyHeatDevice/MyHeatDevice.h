@@ -17,6 +17,8 @@ class MyHeatDevice
 private:
     uint32_t tickTimerMain;
     uint32_t tickTimerSecondary;
+    uint32_t relaysTimer = 0;
+    bool relaysPending = false;
     MyHeatDevice() {
         tickTimerMain = 0;
         tickTimerSecondary = 0;

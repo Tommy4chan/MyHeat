@@ -226,8 +226,17 @@ void MyHeatDevice::tick()
     {
         tickTimerSecondary = millis();
         temperatures.updateTemperatures();
-        updateRelays();
+        relaysTimer = millis(); // Convert T was just sent, at the end of updateTemperatures()
+        relaysPending = true;
         smokeSensor.updateSmokeSensor();
+        stateRevision++;
+    }
+
+    // Relays switch mid-cycle: the 11-bit conversion (375 ms) is finished and the 1-Wire bus is idle
+    if (relaysPending && millis() - relaysTimer >= 450)
+    {
+        relaysPending = false;
+        updateRelays();
         stateRevision++;
     }
 }

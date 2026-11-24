@@ -11,13 +11,15 @@
 
 using DeviceAddressArray = std::array<uint8_t, 8>;
 
-static constexpr uint8_t MAX_FAILED_READS = 2;
+static constexpr uint8_t MAX_FAILED_READS = 5;
 // Largest believable change between two reads (750 ms apart) in degrees C
 static constexpr float MAX_TEMPERATURE_JUMP = 10.0f;
 // How close a follow-up reading must be to confirm a suspicious one
 static constexpr float CONFIRM_TOLERANCE = 1.0f;
 // DS18B20 scratchpad value after power-on, before the first conversion finishes
 static constexpr float POWER_ON_TEMPERATURE = 85.0f;
+// 375 ms conversion, the 750 ms poll and the mid-cycle relay switching rely on it
+static constexpr uint8_t TEMPERATURE_RESOLUTION = 11;
 
 enum TemperatureAlert
 {
@@ -54,6 +56,10 @@ private:
     void realocateMemory(byte newCount);
     void acceptTemperature(size_t index, float temperature);
     void registerFailedRead(size_t index);
+    void detectParasiteSensors();
+    void requestConversion();
+    // Sensors that reported parasite power at boot ("Т2, Т5"), empty if none
+    String parasiteSensorsText;
 
 public:
     MyHeatTemperatures();
@@ -80,6 +86,7 @@ public:
     bool checkIsMaxTemperature(byte index);
     bool checkIsBadConnection(byte index);
     TemperatureAlert getTemperatureAlert(byte index);
+    String getBusInfoText();
     void save();
 };
 

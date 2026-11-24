@@ -1,6 +1,8 @@
 #include "MyHeatWeb.h"
 #include <MyHeatAlerts.h>
 #include <Update.h>
+#include <deque>
+#include <mutex>
 
 namespace MyHeatWeb
 {
@@ -124,13 +126,16 @@ namespace MyHeatWeb
         server.addHandler(&websocket);
     }
 
+    // Set from the async websocket task when a client connects, the info is sent from tick()
+    static volatile bool isConnectInfoRequested = false;
+
     void wsEventHandler(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsEventType type, void *arg, uint8_t *data, size_t len)
     {
         if (type == WS_EVT_CONNECT)
         {
             Serial.printf("WebSocket client #%u connected from %s\n", client->id(), client->remoteIP().toString().c_str());
-            sendUsedPinsData();
-            sendDeviceInfo();
+            // Read device state, so sent from tick() on the main loop like the messages below
+            isConnectInfoRequested = true;
             requestFullSend();
 
             // client->ping();
@@ -159,12 +164,56 @@ namespace MyHeatWeb
     static std::vector<uint8_t> pendingMessage;
     static uint32_t pendingClientId = 0;
 
+    // The websocket callbacks run in the AsyncTCP task, on either core, while the device works in loop().
+    // Handling messages there let a sensor search, a settings import or manualTick() run in the middle of a
+    // temperature read or relay update. Complete messages are only queued here and handled in tick()
+    struct QueuedMessage
+    {
+        uint32_t clientId;
+        std::vector<uint8_t> data;
+    };
+    static constexpr size_t MAX_QUEUED_MESSAGES = 8;
+    static constexpr size_t MAX_QUEUED_BYTES = 32768;
+    static std::deque<QueuedMessage> messageQueue;
+    static size_t queuedBytes = 0;
+    static std::mutex messageQueueMutex;
+
+    static void queueWebSocketMessage(uint32_t clientId, const uint8_t *data, size_t len)
+    {
+        std::lock_guard<std::mutex> lock(messageQueueMutex);
+        // Only fills up if loop() is stuck, the UI resends what it needs on reconnect
+        if (messageQueue.size() >= MAX_QUEUED_MESSAGES || queuedBytes + len > MAX_QUEUED_BYTES)
+        {
+            Serial.printf("WebSocket message from client #%u dropped, queue full\n", clientId);
+            return;
+        }
+        messageQueue.push_back({clientId, std::vector<uint8_t>(data, data + len)});
+        queuedBytes += len;
+    }
+
+    static void processQueuedMessages()
+    {
+        // One message per call, a settings import can take a while and loop() has other work
+        QueuedMessage message;
+        {
+            std::lock_guard<std::mutex> lock(messageQueueMutex);
+            if (messageQueue.empty())
+            {
+                return;
+            }
+            message = std::move(messageQueue.front());
+            messageQueue.pop_front();
+            queuedBytes -= message.data.size();
+        }
+        processWebSocketMessage(message.clientId, message.data.data(), message.data.size());
+    }
+
     void handleWebSocketMessage(AsyncWebSocketClient *client, void *arg, uint8_t *data, size_t len)
     {
         AwsFrameInfo *info = (AwsFrameInfo *)arg;
         if (info->final && info->num == 0 && info->index == 0 && info->len == len && info->opcode == WS_TEXT)
         {
-            processWebSocketMessage(client, data, len);
+            queueWebSocketMessage(client->id(), data, len);
             return;
         }
 
@@ -197,7 +246,7 @@ namespace MyHeatWeb
 
         if (info->final && info->index + len == info->len)
         {
-            processWebSocketMessage(client, pendingMessage.data(), pendingMessage.size());
+            queueWebSocketMessage(client->id(), pendingMessage.data(), pendingMessage.size());
             // Free the buffer, imports are rare and the memory is better left to the heap
             pendingMessage.clear();
             pendingMessage.shrink_to_fit();
@@ -205,7 +254,7 @@ namespace MyHeatWeb
         }
     }
 
-    void processWebSocketMessage(AsyncWebSocketClient *client, const uint8_t *data, size_t len)
+    void processWebSocketMessage(uint32_t clientId, const uint8_t *data, size_t len)
     {
         JsonDocument received;
         deserializeJson(received, data, len);
@@ -364,7 +413,11 @@ namespace MyHeatWeb
         String responseString;
         serializeJson(response, responseString);
 
-        client->text(responseString);
+        // The client may have disconnected while the message waited in the queue, the action still applies
+        if (AsyncWebSocketClient *client = websocket.client(clientId))
+        {
+            client->text(responseString);
+        }
 
         if (messageType.startsWith("set") || messageType.startsWith("del"))
         {
@@ -543,6 +596,15 @@ namespace MyHeatWeb
 
     void tick()
     {
+        if (isConnectInfoRequested)
+        {
+            isConnectInfoRequested = false;
+            sendUsedPinsData();
+            sendDeviceInfo();
+        }
+
+        processQueuedMessages();
+
         bool isFullSend = isFullSendRequested;
         uint32_t stateRevision = MyHeatDevice::getInstance().getStateRevision();
 

@@ -69,9 +69,10 @@ void MyHeatTemperatures::begin()
     temperatureSensors.setOneWire(&oneWire);
     temperatureSensors.setWaitForConversion(false);
     temperatureSensors.begin();
-    temperatureSensors.setResolution(11);
-    
-    temperatureSensors.requestTemperatures();
+    temperatureSensors.setResolution(TEMPERATURE_RESOLUTION);
+    detectParasiteSensors();
+
+    requestConversion();
     delay(temperatureSensors.millisToWaitForConversion(11));
 }
 
@@ -146,7 +147,11 @@ void MyHeatTemperatures::updateTemperatures()
             continue;
         }
 
-        float reading = temperatureSensors.getTempC(temperatureSensorsAddresses[i].data());
+        float reading = DEVICE_DISCONNECTED_C;
+        for (uint8_t attempt = 0; attempt < 3 && reading == DEVICE_DISCONNECTED_C; attempt++)
+        {
+            reading = temperatureSensors.getTempC(temperatureSensorsAddresses[i].data());
+        }
 
         if (reading == DEVICE_DISCONNECTED_C)
         {
@@ -177,12 +182,42 @@ void MyHeatTemperatures::updateTemperatures()
             registerFailedRead(i);
         }
     }
-    temperatureSensors.requestTemperatures();
+
+    static uint32_t lastBusReport = 0;
+    bool anyAssigned = false, allFailed = true;
+    for (size_t i = 0; i < temperatures.size(); i++)
+    {
+        if (isTemperatureSensorAddressEmpty(i)) continue;
+        anyAssigned = true;
+        if (failedReads[i] < MAX_FAILED_READS) { allFailed = false; break; }
+    }
+    if (anyAssigned && allFailed && millis() - lastBusReport > 30000)
+    {
+        lastBusReport = millis();
+        int level = digitalRead(temperaturePin);
+        uint8_t presence = oneWire.reset();
+        uint8_t found = 0, addr[8];
+        oneWire.reset_search();
+        while (found < 10 && oneWire.search(addr)) found++;
+        MyHeatAlerts::triggerAlert(AlertType::TEMPERATURE_DISCONNECTED, -1,
+            "1-Wire діаг: DATA=" + String(level) + " presence=" + String(presence) + " знайдено=" + String(found) + " " + getBusInfoText());
+    }
+
+
+    requestConversion();
     checkForAlerts();
 }
 
 void MyHeatTemperatures::acceptTemperature(size_t index, float temperature)
 {
+    // setResolution() at boot only reaches the sensors found then. A sensor that was missing, hung or replaced keeps
+    // its stored resolution (12-bit, 750 ms, on a new one), so it is checked again when it starts or recovers
+    // Only a scratchpad read when the resolution is already right, it is rewritten only if it differs
+    if (failedReads[index] > 0 || !isStateKnown[index])
+    {
+        temperatureSensors.setResolution(temperatureSensorsAddresses[index].data(), TEMPERATURE_RESOLUTION, true);
+    }
+
     temperatures[index] = temperature;
     failedReads[index] = 0;
     candidateTemperatures[index] = NAN;
@@ -223,8 +258,9 @@ void MyHeatTemperatures::setTemperaturePin(byte newPin, bool isSave)
     oneWire = OneWire(temperaturePin);
     temperatureSensors.setOneWire(&oneWire);
     temperatureSensors.setWaitForConversion(false);
-    temperatureSensors.setResolution(11);
+    temperatureSensors.setResolution(TEMPERATURE_RESOLUTION);
     temperatureSensors.begin();
+    detectParasiteSensors();
 
     if (isSave)
     {
@@ -368,6 +404,59 @@ bool MyHeatTemperatures::checkIsBadConnection(byte index)
 TemperatureAlert MyHeatTemperatures::getTemperatureAlert(byte index)
 {
     return temperatureAlerts[index];
+}
+
+// Convert T to every sensor, without the strong pull-up. DallasTemperature::requestTemperatures() drives DATA high
+// for the whole conversion as soon as one sensor answers "parasite" at boot. Clone DS18B20s with VDD connected
+// answer that too, and the driven line then took the relay switching noise straight into the ESP output
+// All sensors are powered from VDD (checked on the bus), a really unpowered one would read 85 °C or fail
+void MyHeatTemperatures::requestConversion()
+{
+    if (oneWire.reset() == 0)
+    {
+        return;
+    }
+    oneWire.skip();
+    oneWire.write(0x44, 0); // Convert T, the pin is released to the pull-up afterwards
+}
+
+// Asks every assigned sensor whether it runs on parasite power. A real DS18B20 only says so when its VDD pin gets
+// no voltage (broken or missing VDD wire), so the list points at the sensor to check
+// Done at boot, between conversions: a reset during a conversion would cut a parasite sensor's power
+void MyHeatTemperatures::detectParasiteSensors()
+{
+    parasiteSensorsText = "";
+    if (!temperatureSensors.isParasitePowerMode())
+    {
+        return;
+    }
+
+    for (size_t i = 0; i < temperatureSensorsAddresses.size(); i++)
+    {
+        if (isTemperatureSensorAddressEmpty(i)) continue;
+        if (temperatureSensors.readPowerSupply(temperatureSensorsAddresses[i].data()))
+        {
+            parasiteSensorsText += (parasiteSensorsText.isEmpty() ? "Т" : ", Т") + String(i);
+        }
+    }
+
+    // The flag can also come from a device on the bus that is not assigned to any T
+    if (parasiteSensorsText.isEmpty())
+    {
+        parasiteSensorsText = "не призначений";
+    }
+}
+
+// Bus state seen by DallasTemperature::begin(): devices found and whether any of them asked for parasite power
+// (then the ESP drives DATA high after every Convert T)
+String MyHeatTemperatures::getBusInfoText()
+{
+    String text = "parasite=" + String(temperatureSensors.isParasitePowerMode());
+    if (!parasiteSensorsText.isEmpty())
+    {
+        text += " (" + parasiteSensorsText + ")";
+    }
+    return text + " при старті=" + String(temperatureSensors.getDeviceCount());
 }
 
 void MyHeatTemperatures::save()
