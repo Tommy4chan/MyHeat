@@ -81,8 +81,15 @@ byte MyHeatTemperatures::discoverTemperatureSensor()
     uint8_t address[8];
     byte count = 0;
 
+    // DallasTemperature::setResolution() and getAddress() leave the search half-done, without a reset the first
+    // search() here can return false right away and report no sensors
+    oneWire.reset_search();
     while (oneWire.search(address))
     {
+        // search() does not check the CRC, noise on the bus can flip bits and give an address no sensor answers to
+        if (address[0] == 0 || OneWire::crc8(address, 7) != address[7])
+            continue;
+
         bool flag = false;
         for (size_t i = 0; i < temperatureSensorsAddresses.size(); i++)
         {
