@@ -741,8 +741,7 @@ namespace MyHeatMqtt
         JsonDocument doc;
         doc["event_type"] = BOOT_EVENT_TYPE;
         doc["reason"] = MyHeatUtils::getResetReasonName();
-        doc["message"] = String(F("Контролер запущено, причина: ")) + MyHeatUtils::getResetReasonText() +
-                         F(", 1-Wire: ") + MyHeatDevice::getInstance().temperatures.getBusInfoText();
+        doc["message"] = String(F("Контролер запущено, причина: ")) + MyHeatUtils::getResetReasonText();
 
         String payload;
         serializeJson(doc, payload);

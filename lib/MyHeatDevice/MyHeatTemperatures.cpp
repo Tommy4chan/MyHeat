@@ -70,7 +70,6 @@ void MyHeatTemperatures::begin()
     temperatureSensors.setWaitForConversion(false);
     temperatureSensors.begin();
     temperatureSensors.setResolution(TEMPERATURE_RESOLUTION);
-    detectParasiteSensors();
 
     requestConversion();
     delay(temperatureSensors.millisToWaitForConversion(11));
@@ -190,27 +189,6 @@ void MyHeatTemperatures::updateTemperatures()
         }
     }
 
-    static uint32_t lastBusReport = 0;
-    bool anyAssigned = false, allFailed = true;
-    for (size_t i = 0; i < temperatures.size(); i++)
-    {
-        if (isTemperatureSensorAddressEmpty(i)) continue;
-        anyAssigned = true;
-        if (failedReads[i] < MAX_FAILED_READS) { allFailed = false; break; }
-    }
-    if (anyAssigned && allFailed && millis() - lastBusReport > 30000)
-    {
-        lastBusReport = millis();
-        int level = digitalRead(temperaturePin);
-        uint8_t presence = oneWire.reset();
-        uint8_t found = 0, addr[8];
-        oneWire.reset_search();
-        while (found < 10 && oneWire.search(addr)) found++;
-        MyHeatAlerts::triggerAlert(AlertType::TEMPERATURE_DISCONNECTED, -1,
-            "1-Wire діаг: DATA=" + String(level) + " presence=" + String(presence) + " знайдено=" + String(found) + " " + getBusInfoText());
-    }
-
-
     requestConversion();
     checkForAlerts();
 }
@@ -267,7 +245,6 @@ void MyHeatTemperatures::setTemperaturePin(byte newPin, bool isSave)
     temperatureSensors.setWaitForConversion(false);
     temperatureSensors.setResolution(TEMPERATURE_RESOLUTION);
     temperatureSensors.begin();
-    detectParasiteSensors();
 
     if (isSave)
     {
@@ -425,45 +402,6 @@ void MyHeatTemperatures::requestConversion()
     }
     oneWire.skip();
     oneWire.write(0x44, 0); // Convert T, the pin is released to the pull-up afterwards
-}
-
-// Asks every assigned sensor whether it runs on parasite power. A real DS18B20 only says so when its VDD pin gets
-// no voltage (broken or missing VDD wire), so the list points at the sensor to check
-// Done at boot, between conversions: a reset during a conversion would cut a parasite sensor's power
-void MyHeatTemperatures::detectParasiteSensors()
-{
-    parasiteSensorsText = "";
-    if (!temperatureSensors.isParasitePowerMode())
-    {
-        return;
-    }
-
-    for (size_t i = 0; i < temperatureSensorsAddresses.size(); i++)
-    {
-        if (isTemperatureSensorAddressEmpty(i)) continue;
-        if (temperatureSensors.readPowerSupply(temperatureSensorsAddresses[i].data()))
-        {
-            parasiteSensorsText += (parasiteSensorsText.isEmpty() ? "Т" : ", Т") + String(i);
-        }
-    }
-
-    // The flag can also come from a device on the bus that is not assigned to any T
-    if (parasiteSensorsText.isEmpty())
-    {
-        parasiteSensorsText = "не призначений";
-    }
-}
-
-// Bus state seen by DallasTemperature::begin(): devices found and whether any of them asked for parasite power
-// (then the ESP drives DATA high after every Convert T)
-String MyHeatTemperatures::getBusInfoText()
-{
-    String text = "parasite=" + String(temperatureSensors.isParasitePowerMode());
-    if (!parasiteSensorsText.isEmpty())
-    {
-        text += " (" + parasiteSensorsText + ")";
-    }
-    return text + " при старті=" + String(temperatureSensors.getDeviceCount());
 }
 
 void MyHeatTemperatures::save()

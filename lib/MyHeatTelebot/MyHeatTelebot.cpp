@@ -348,8 +348,7 @@ namespace MyHeatTelebot
     void sendBootNotification()
     {
         String message = "Контролер запущено\n"
-                         "Причина: " + MyHeatUtils::getResetReasonText() + "\n"
-                         "1-Wire: " + MyHeatDevice::getInstance().temperatures.getBusInfoText() + "\n";
+                         "Причина: " + MyHeatUtils::getResetReasonText() + "\n";
         message.trim();
 
         for (byte i = 0; i < getUsersCount(); i++)

@@ -56,10 +56,7 @@ private:
     void realocateMemory(byte newCount);
     void acceptTemperature(size_t index, float temperature);
     void registerFailedRead(size_t index);
-    void detectParasiteSensors();
     void requestConversion();
-    // Sensors that reported parasite power at boot ("Т2, Т5"), empty if none
-    String parasiteSensorsText;
 
 public:
     MyHeatTemperatures();
@@ -86,7 +83,6 @@ public:
     bool checkIsMaxTemperature(byte index);
     bool checkIsBadConnection(byte index);
     TemperatureAlert getTemperatureAlert(byte index);
-    String getBusInfoText();
     void save();
 };
 
