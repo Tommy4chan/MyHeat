@@ -15,6 +15,12 @@
 #define DEVICE_NAME MyHeat
 #endif
 
+// How often a disconnected STA retries the saved network. The core gives up after one retry when
+// the AP is not found (e.g. router still booting after a power cut), so this keeps trying
+#ifndef WIFI_STA_RETRY_INTERVAL
+#define WIFI_STA_RETRY_INTERVAL 30000
+#endif
+
 #define XSTR(...) #__VA_ARGS__
 #define STR(x) XSTR(x)
 
@@ -35,6 +41,7 @@ private:
     String ntpTZ; // POSIX Timezone String
     String ntpServerAddress; // Resolved NTP server, SNTP keeps a pointer to it so it must outlive beginNTP()
     unsigned long wifiReconnectTick = 0;
+    unsigned long staRetryTick = 0;
     uint32_t wifiGotIpTick = 0;
     uint32_t lastNtpSyncAttempt = 0;
     MyHeatSave *wifiData;

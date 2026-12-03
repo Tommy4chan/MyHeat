@@ -11,7 +11,7 @@
 
 using DeviceAddressArray = std::array<uint8_t, 8>;
 
-static constexpr uint8_t MAX_FAILED_READS = 5;
+static constexpr uint8_t MAX_FAILED_READS = 2;
 // Largest believable change between two reads (750 ms apart) in degrees C
 static constexpr float MAX_TEMPERATURE_JUMP = 10.0f;
 // How close a follow-up reading must be to confirm a suspicious one

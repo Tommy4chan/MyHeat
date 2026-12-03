@@ -79,6 +79,7 @@ void MyHeatWifi::setSTAMode()
     isFallbackAPActive = false;
     isConnectionLost = false;
     wifiReconnectTick = millis();
+    staRetryTick = millis();
     WiFi.softAPdisconnect();
     WiFi.mode(WIFI_MODE_STA);
     WiFi.setSleep(false);
@@ -183,6 +184,17 @@ void MyHeatWifi::tick()
             }
         }
     }
+
+    if (!WiFi.isConnected() && wifiSSID != "" && (WiFi.getMode() & WIFI_MODE_STA) &&
+        isScanCompleted() != -1 && !(isFallbackAPActive && isWebsocketClientsConnected) &&
+        millis() - staRetryTick >= WIFI_STA_RETRY_INTERVAL)
+    {
+        staRetryTick = millis();
+        Serial.println("WiFi not connected, retrying " + wifiSSID);
+        // Credentials are already in the driver from setSTAMode(), reconnect() only kicks esp_wifi_connect()
+        WiFi.reconnect();
+    }
+
     // Started here rather than in the WiFi event task to keep SNTP restarts on the main loop
     if (isNtpStartPending && WiFi.isConnected())
     {
